@@ -38,6 +38,7 @@ use Doctrine\ORM\Tools\Console\Command\ConvertMappingCommand;
 use Doctrine\ORM\Tools\Console\Command\EnsureProductionSettingsCommand;
 use Doctrine\ORM\Tools\Export\ClassMetadataExporter;
 use Doctrine\ORM\UnitOfWork;
+use Doctrine\Persistence\Mapping\Driver\FilePathNameIterator;
 use Doctrine\Persistence\Mapping\Driver\MappingDriverChain;
 use Doctrine\Persistence\Mapping\Driver\PHPDriver;
 use Doctrine\Persistence\Mapping\Driver\StaticPHPDriver;
@@ -61,6 +62,7 @@ use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Loader\XmlFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\ExpressionLanguage;
+use Symfony\Component\Finder\Finder;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Messenger\Bridge\Doctrine\Transport\DoctrineTransportFactory;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -881,6 +883,12 @@ class DoctrineExtension extends AbstractDoctrineExtension
                 $args[2] = $entityManager['report_fields_where_declared'];
             } elseif ($driverType === 'attribute') {
                 $args[1] = $entityManager['report_fields_where_declared'];
+
+                /** @var string[] $directoryPaths */
+                $directoryPaths = $args[0];
+                $filesIterator = $this->registerFilesIteratorService($entityManager['name'] . '_' . $driverType, $container, $directoryPaths);
+
+                $args[0] = new Reference($filesIterator);
             } elseif ($driverType === 'xml') {
                 $args[1] ??= SimplifiedXmlDriver::DEFAULT_FILE_EXTENSION;
                 $args[2]   = $entityManager['validate_xml_mapping'];
@@ -892,6 +900,29 @@ class DoctrineExtension extends AbstractDoctrineExtension
         }
 
         $ormConfigDef->addMethodCall('setEntityNamespaces', [$this->aliasMap]);
+    }
+
+    /** @param string[] $dirs */
+    private function registerFilesIteratorService(string $servicePrefix, ContainerBuilder $container, array $dirs): string
+    {
+        $finderService = $this->getObjectManagerElementName($servicePrefix.'_mapping_files_finder');
+
+        if ($container->hasDefinition($finderService)) {
+            $finderDefinition = $container->getDefinition($finderService);
+        } else {
+            $finderDefinition = new Definition(Finder::class, []);
+        }
+
+        $finderDefinition->addMethodCall('files');
+        $finderDefinition->addMethodCall('in', [$dirs]);
+        $finderDefinition->addMethodCall('name', ['*.php']);
+
+        $container->setDefinition($finderService, $finderDefinition);
+
+        $filesIterator = $this->getObjectManagerElementName($servicePrefix.'_mapping_files_iterator');
+        $container->setDefinition($filesIterator, new Definition(FilePathNameIterator::class, [new Reference($finderService)]));
+
+        return $filesIterator;
     }
 
     /**
